@@ -5837,7 +5837,7 @@ function showToast(msg) {
 // CD: 1 = bullish divergence (green D), -1 = bearish divergence (red D).
 // CE: 1 = green F, -1 = red F, 3 = green I (bullish IFVG), 4 = red I (bearish IFVG).
 // All three markers (D, F, I) are round filled badges, the same shape as V and N.
-// The columns are found by header name (anything containing "diverg" / "FVG" / "fair value gap");
+// The columns are found by header name (anything containing "diverg" / "FVG" / "fair value gap", or a header that is exactly "DIV");
 // if the headers are blank or named differently the app falls back to the sheet POSITION —
 // CD / CE are the 82nd / 83rd columns — and only accepts a column whose values fit
 // (CD: -1/0/1, CE: -1/0/1/3/4). To pin a column explicitly, put its exact header below.
@@ -5852,7 +5852,7 @@ function signalColumnKeys() {
   const norm = x => String(x).toLowerCase().replace(/[^a-z0-9]/g, '');
   const byName = (explicit, re) => explicit ? (keys.find(k => norm(k) === norm(explicit)) || null) : (keys.find(k => re.test(norm(k))) || null);
   const fits = (k, allowed) => data.every(r => { const v = r[k]; if (v == null || v === '') return true; const n = Number(v); return Number.isFinite(n) && allowed.has(n); });
-  let div = byName(DIVERGENCE_COLUMN_NAME, /diverg/);
+  let div = byName(DIVERGENCE_COLUMN_NAME, /diverg|^div$/);   // 'DIV' is the data.json column name (exact match only, so 'Div Y Q-1' etc. are not picked up)
   let fvg = byName(FVG_COLUMN_NAME, /fvg|fairvaluegap/);
   if (!div && keys[81] && fits(keys[81], new Set([-1, 0, 1]))) div = keys[81];                 // column CD
   if (!fvg && keys[82] && fits(keys[82], new Set([-1, 0, 1, 3, 4]))) fvg = keys[82];           // column CE
