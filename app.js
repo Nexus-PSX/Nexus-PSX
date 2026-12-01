@@ -1012,6 +1012,9 @@ function loadTicker(ticker) {
   // that poll is now just a defensive fallback, not the primary mechanism.
   if (typeof updateKpiBadge === 'function') updateKpiBadge();
   if (typeof updateEPSHeader === 'function') updateEPSHeader();
+
+  // Corporate briefings / research for this company (research-feed.json)
+  if (window.RS) window.RS.renderCompany(ticker);
 }
 
 // ===== CHARTS =====
@@ -2231,10 +2234,6 @@ const STATUS_OPTIONS = [
   {value:'3', label:'Take Some Profit'},
   {value:'4', label:'Be Cautious'},
   {value:'9', label:'Buy Call Closed'},
-  {value:'-1.7', label:'Continuation Sell Signal'},
-  {value:'-2.5', label:'Extended Sell Signal (Cautious)'},
-  {value:'-1.5', label:'Initial Sell Signal'},
-  {value:'-9', label:'Sell Call Closed'},
   {value:'0', label:'No Trade'}
 ];
 const OTHERS_OPTIONS = [
@@ -3060,9 +3059,9 @@ function filterScreener() {
     if (selDivergence.size > 0) { const k = signalColumnKeys().div; if (!k || !selDivergence.has(String(Number(d[k])))) return false; }   // sheet column CD
     if (selFvg.size > 0)        { const k = signalColumnKeys().fvg; if (!k || !selFvg.has(String(Number(d[k])))) return false; }              // sheet column CE
     if (selPeriod.size > 0 && !selPeriod.has(String(dget(d,'Last Period End Date')))) return false;
-    if (selStatuses.size > 0 && !selStatuses.has(sigStatusFilterKey(d['Signal Status']))) return false;
+    if (selStatuses.size > 0 && !selStatuses.has(String(sigStatusCode(d['Signal Status'])))) return false;
     const selNemi = mselRegistry.nemi.selected;
-    if (selNemi.size > 0 && !selNemi.has(sigStatusFilterKey(d['NEMI Signal Status']))) return false;
+    if (selNemi.size > 0 && !selNemi.has(String(sigStatusCode(d['NEMI Signal Status'])))) return false;
     // Per-column numeric filters (EPS (Q) through Market Cap, and beyond) — set
     // via the funnel icon in each header. AND'd together with each other and
     // with every other active filter above.
@@ -5835,14 +5834,13 @@ function showToast(msg) {
   t._timeout = setTimeout(() => { t.style.opacity = '0'; }, 2800);
 }
 // ===== DIVERGENCE (sheet column CD) and FVG (sheet column CE) =====
-// DIV: 1 = bullish divergence (green D), -1 = bearish divergence (red D).
-// FVG: 1 = green F, -1 = red F, 3 = green I (bullish IFVG), 4 = red I (bearish IFVG).
+// CD: 1 = bullish divergence (green D), -1 = bearish divergence (red D).
+// CE: 1 = green F, -1 = red F, 3 = green I (bullish IFVG), 4 = red I (bearish IFVG).
 // All three markers (D, F, I) are round filled badges, the same shape as V and N.
-// The columns are found by HEADER NAME — "DIV" or anything containing "divergence" for the first,
-// "FVG" or "fair value gap" for the second — so they can sit anywhere in the sheet. If a header
-// has been renamed, the app next looks at the two columns right after "NEMI Signal Status", then
-// at the old positions (CD / CE). A column found by position is only accepted if its values fit
-// (divergence: -1/0/1, FVG: -1/0/1/3/4). To pin a column explicitly, put its exact header below.
+// The columns are found by header name (anything containing "diverg" / "FVG" / "fair value gap");
+// if the headers are blank or named differently the app falls back to the sheet POSITION —
+// CD / CE are the 82nd / 83rd columns — and only accepts a column whose values fit
+// (CD: -1/0/1, CE: -1/0/1/3/4). To pin a column explicitly, put its exact header below.
 const DIVERGENCE_COLUMN_NAME = '';
 const FVG_COLUMN_NAME = '';
 let _sigColsCache = { ref: null, n: -1, div: null, fvg: null };
@@ -5854,14 +5852,10 @@ function signalColumnKeys() {
   const norm = x => String(x).toLowerCase().replace(/[^a-z0-9]/g, '');
   const byName = (explicit, re) => explicit ? (keys.find(k => norm(k) === norm(explicit)) || null) : (keys.find(k => re.test(norm(k))) || null);
   const fits = (k, allowed) => data.every(r => { const v = r[k]; if (v == null || v === '') return true; const n = Number(v); return Number.isFinite(n) && allowed.has(n); });
-  let div = byName(DIVERGENCE_COLUMN_NAME, /^div$|diverg/);        // exact "DIV" only — NOT dividend columns like "Latest Div Y Q"
+  let div = byName(DIVERGENCE_COLUMN_NAME, /diverg/);
   let fvg = byName(FVG_COLUMN_NAME, /fvg|fairvaluegap/);
-  const anchor = keys.findIndex(k => norm(k) === 'nemisignalstatus');                          // columns placed right after it
-  const tryPos = (i, allowed) => (i >= 0 && keys[i] && fits(keys[i], allowed)) ? keys[i] : null;
-  if (!div && anchor >= 0) div = tryPos(anchor + 1, new Set([-1, 0, 1]));
-  if (!fvg && anchor >= 0) fvg = tryPos(anchor + 2, new Set([-1, 0, 1, 3, 4]));
-  if (!div) div = tryPos(81, new Set([-1, 0, 1]));                                             // old position: column CD
-  if (!fvg) fvg = tryPos(82, new Set([-1, 0, 1, 3, 4]));                                       // old position: column CE
+  if (!div && keys[81] && fits(keys[81], new Set([-1, 0, 1]))) div = keys[81];                 // column CD
+  if (!fvg && keys[82] && fits(keys[82], new Set([-1, 0, 1, 3, 4]))) fvg = keys[82];           // column CE
   _sigColsCache = { ref: data, n: data.length, div, fvg };
   return _sigColsCache;
 }
@@ -6149,6 +6143,7 @@ function switchTab(name) {
   if (name === 'top') buildTopTab();
   if (name === 'home') buildHomeTab();
   if (name === 'faq') buildFaqTab();
+  if (name === 'sector' && window.RS) window.RS.renderSector();
   if (name === 'compare') buildCompareTab();
   if (name === 'portfolio') buildPortfolioTab();
   document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
@@ -6550,18 +6545,7 @@ const SIGNAL_STATUS_MAP = {
   1.7: 'Continuation buy signal',
   1.5: 'Initial buy signal',
   1: 'Hold trade',
-  0: 'No trade',
-  // ---- sell side (negative codes) ----
-  '-1': 'Hold trade',                  // same wording as code 1
-  '-1.5': 'Initial sell signal',
-  '-1.7': 'Continuation sell signal',
-  // NOTE: the mapping table you gave lists -2.5 as "Extended buy signal (cautious)" — that looks like a
-  // copy of the +2.5 row, so it is shown as the sell-side wording. To show it exactly as listed,
-  // change this one line to 'Extended buy signal (cautious)'.
-  '-2.5': 'Extended sell signal (cautious)',
-  '-3': 'Take some profit',            // same wording as code 3
-  '-4': 'Be cautious',                 // same wording as code 4
-  '-9': 'Sell call closed'
+  0: 'No trade'
 };
 const LEGACY_SIGNAL_STATUS_TO_CODE = {
   'Buy call closed': 9,
@@ -6578,11 +6562,7 @@ const LEGACY_SIGNAL_STATUS_TO_CODE = {
   // code 2.5 — cautious variant of the above
   'Fresh buy signal (cautious)': 2.5,
   'Fresh signal in an initial buy call (cautious)': 2.5,
-  'Extended buy signal (cautious)': 2.5,
-  'Initial sell signal': -1.5,
-  'Continuation sell signal': -1.7,
-  'Extended sell signal (cautious)': -2.5,
-  'Sell call closed': -9
+  'Extended buy signal (cautious)': 2.5
 };
 function sigStatusCode(raw) {
   if (raw == null || raw === '') return null;
@@ -6598,26 +6578,16 @@ function sigStatusLabel(code) {
   return SIGNAL_STATUS_MAP.hasOwnProperty(v) ? SIGNAL_STATUS_MAP[v] : String(code);
 }
 // Short status text for narrow screens (the full label is still used on desktop and in the tooltip).
-const SIGNAL_STATUS_SHORT = { 9: 'Closed', 4: 'Cautious', 3: 'Take profit', 2.5: 'Extended Buy', 1.7: 'Continue Buy', 1.5: 'Initial Buy', 1: 'Hold Trade', 0: 'No trade',
-  '-1': 'Hold Trade', '-1.5': 'Initial Sell', '-1.7': 'Continue Sell', '-2.5': 'Extended Sell', '-3': 'Take profit', '-4': 'Cautious', '-9': 'Sell closed' };
+const SIGNAL_STATUS_SHORT = { 9: 'Closed', 4: 'Cautious', 3: 'Take profit', 2.5: 'Extended Buy', 1.7: 'Continue Buy', 1.5: 'Initial Buy', 1: 'Hold Trade', 0: 'No trade' };
 function sigStatusShortLabel(raw) {
   const v = sigStatusCode(raw);
   return (v != null && SIGNAL_STATUS_SHORT.hasOwnProperty(v)) ? SIGNAL_STATUS_SHORT[v] : sigStatusLabel(raw);
 }
 function sigStatusPillClass(code) {
-  let v = sigStatusCode(code);
-  if (v === -1 || v === -3 || v === -4) v = Math.abs(v);           // same wording as the positive code → same colour
+  const v = sigStatusCode(code);
   if (v === 1.5 || v === 1.7 || v === 1) return 'pill-good';   // Initial buy, Continuation buy, Hold trade
   if (v === 2.5 || v === 4 || v === 9) return 'pill-bad';     // Extended buy (cautious), Be cautious, Buy call closed
-  if (v === -1.5 || v === -1.7) return 'pill-bad';            // Initial / Continuation sell signal — bearish, red
-  return 'pill-neutral'; // 0 (No trade), 3 (Take some profit), -2.5 (Extended sell), -9 (Sell call closed), unrecognized — orange
-}
-// Codes with the same wording share ONE filter option (e.g. -1 and 1 are both "Hold trade").
-const SIGNAL_STATUS_TWIN = { '-1': 1, '-3': 3, '-4': 4 };
-function sigStatusFilterKey(raw) {
-  const v = sigStatusCode(raw);
-  if (v == null) return 'null';
-  return String(SIGNAL_STATUS_TWIN.hasOwnProperty(String(v)) ? SIGNAL_STATUS_TWIN[String(v)] : v);
+  return 'pill-neutral'; // 0 (No trade), 3 (Take some profit), and unrecognized values — orange
 }
 function fmtMarketCap(v) {
   const n = toNum(v);
@@ -7288,6 +7258,7 @@ function closeModal() {
       computeSectorDataFromSource();
       init();
       updateDataBadges(data.updatedAt);
+      if (window.RS) window.RS.refresh();   // news/briefings need SOURCE_DATA for ticker matching
       if (typeof window.checkFreshSignalsToday === 'function') window.checkFreshSignalsToday();
     })
     .catch(err => {
@@ -7808,6 +7779,9 @@ function buildHomeTab() {
       ${sectorRow}
       ${signalsSection}
     </div>`;
+
+  // Market news card (research-feed.json)
+  if (window.RS) window.RS.renderHome();
 
   // Rebuild chart after innerHTML
 }
@@ -8448,4 +8422,321 @@ if (document.readyState === 'loading') {
   new MutationObserver(syncMobileAvatar).observe(userMenu, {
     subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['class']
   });
+})();
+
+/* ===== Research feed: market news (Home), sector summaries (Sector tab), corporate briefings (Company tab) =====
+   Data comes from research-feed.json, pushed from the private Google Sheet by NexusExport.gs.
+   If the feed is missing or fails to load, nothing is shown and nothing breaks. */
+(function () {
+  'use strict';
+
+  var FEED = null;
+  var INDEX = null, INDEX_SIZE = -1;
+  var BY_TICKER = null;
+
+  /* ---------- small helpers ---------- */
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+  var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  function fmtDate(iso) {
+    var m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+    return m ? (parseInt(m[3], 10) + ' ' + MONTHS[parseInt(m[2], 10) - 1] + ' ' + m[1]) : '';
+  }
+  function titleCase(s) {
+    return String(s || '').toLowerCase().replace(/(^|[\s(\/-])([a-z])/g, function (_, a, b) { return a + b.toUpperCase(); })
+      .replace(/\s*\/\s*/g, ' \u00b7 ').replace(/\b(And|Of)\b/g, function (w) { return w.toLowerCase(); });
+  }
+  function chip(view) {
+    if (!view) return '';
+    var cls = view === 'Positive' ? 'rs-pos' : view === 'Negative' ? 'rs-neg' : 'rs-neu';
+    return '<span class="rs-chip ' + cls + '">' + esc(view) + '</span>';
+  }
+  function normName(s) {
+    // drop ticker-style brackets "(GVGL)" but keep words in brackets, e.g. "Nishat (Chunian) Limited"
+    return String(s || '').replace(/\([A-Z0-9]{2,8}\)/g, ' ').toLowerCase().replace(/&/g, ' and ').replace(/[()]/g, ' ')
+      .replace(/\b(limited|ltd|company|co|corporation|corp|pakistan|pak|private|pvt|the|inc)\b/g, ' ')
+      .replace(/[^a-z0-9]+/g, ' ').replace(/^\s+|\s+$/g, '');
+  }
+
+  /* ---------- ticker / sector matching against SOURCE_DATA ---------- */
+  function getIndex() {
+    if (typeof SOURCE_DATA === 'undefined' || !SOURCE_DATA || !SOURCE_DATA.length) return null;
+    if (INDEX && INDEX_SIZE === SOURCE_DATA.length) return INDEX;
+    var tick = {}, names = {}, sectors = {};
+    SOURCE_DATA.forEach(function (d) {
+      var t = String(d.Ticker == null ? '' : d.Ticker).trim().toUpperCase();
+      if (!t || t === '0') return;
+      tick[t] = d;
+      var n = normName(d.Name);
+      if (n) (names[n] = names[n] || []).push(t);
+      var sec = String(d.Sector || '').trim();
+      if (sec && sec !== '0') sectors[sec] = 1;
+    });
+    INDEX = { tick: tick, names: names, sectors: Object.keys(sectors) };
+    INDEX_SIZE = SOURCE_DATA.length;
+    BY_TICKER = null;
+    return INDEX;
+  }
+
+  // "Ghani Value Glass Limited (GVGL)" / "FFC" / "Nishat Mills Ltd" -> ['GVGL'] / ['FFC'] / ['NML']
+  function resolve(text, ix) {
+    var out = [], t = String(text || '').trim();
+    if (!t) return out;
+    var m, re = /\(([A-Z0-9]{2,8})\)/g;
+    while ((m = re.exec(t)) !== null) if (ix.tick[m[1]]) out.push(m[1]);
+    if (!out.length) {
+      if (t === t.toUpperCase() && ix.tick[t]) out.push(t);
+      else {
+        var n = normName(t);
+        if (n && ix.names[n] && ix.names[n].length === 1) out.push(ix.names[n][0]);
+      }
+    }
+    return out;
+  }
+
+  // Which companies is this research item about?
+  // 1) companies with a sentiment line, 2) the ticker in the headline ("ASTL: ...", "(MSOT)"),
+  // 3) only when the headline names no company: tickers written in capitals in the Companies list.
+  // Competitors that are merely mentioned (e.g. Buxly in the Berger note) are NOT matched.
+  function matchItem(r, ix) {
+    var views = {}, set = {};
+    (r.impact || []).forEach(function (e) {
+      resolve(e.name, ix).forEach(function (t) { set[t] = 1; if (!views[t]) views[t] = e; });
+    });
+    var h = String(r.headline || ''), prim = [], m = h.match(/^([A-Z0-9]{2,8})\s*[:\-\u2013\u2014]/);
+    if (m && ix.tick[m[1]]) prim.push(m[1]);
+    var re = /\(([A-Z0-9]{2,8})\)/g, mm;
+    while ((mm = re.exec(h)) !== null) if (ix.tick[mm[1]]) prim.push(mm[1]);
+    if (prim.length) {
+      prim.forEach(function (t) { set[t] = 1; });
+    } else {
+      var cos = r.companies || [];
+      cos.forEach(function (c) { c = String(c).trim(); if (c === c.toUpperCase() && ix.tick[c]) set[c] = 1; });
+      if (!Object.keys(set).length && cos.length <= 2) {
+        cos.forEach(function (c) { resolve(c, ix).forEach(function (t) { set[t] = 1; }); });
+      }
+    }
+    return { tickers: Object.keys(set), views: views };
+  }
+
+  function byTicker() {
+    var ix = getIndex();
+    if (!ix || !FEED) return null;
+    if (BY_TICKER) return BY_TICKER;
+    var map = {};
+    (FEED.research || []).forEach(function (r) {
+      var mt = matchItem(r, ix);
+      mt.tickers.forEach(function (t) { (map[t] = map[t] || []).push({ r: r, view: mt.views[t] || null }); });
+    });
+    BY_TICKER = map;
+    return map;
+  }
+
+  function groupMatches(group, sectorName) {
+    var toks = String(group).toUpperCase().split(/\s*\/\s*/), s = String(sectorName).toUpperCase();
+    for (var i = 0; i < toks.length; i++) {
+      var t = toks[i].replace(/^\s+|\s+$/g, '');
+      if (t && s.indexOf(t) === 0) return true;
+    }
+    return false;
+  }
+
+  /* ---------- feed freshness ---------- */
+  function staleNote() {
+    if (!FEED || !FEED.generatedAt) return '';
+    var age = Date.now() - new Date(FEED.generatedAt).getTime();
+    return age > 72 * 3600 * 1000
+      ? '<div class="rs-warn">Heads up: this news feed was last refreshed ' + esc(fmtDate(FEED.generatedAt.slice(0, 10))) + ' and may be out of date.</div>'
+      : '';
+  }
+
+  /* ---------- HOME: market news (WhatsApp-style text) ---------- */
+  function fmtShare(text) {
+    var h = esc(text);
+    h = h.replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s).,;:!?]|$)/g, '$1<strong>$2</strong>');
+    h = h.replace(/(^|[\s(])_([^_\n]+)_(?=[\s).,;:!?]|$)/g, '$1<em>$2</em>');
+    return h.replace(/\n/g, '<br>');
+  }
+
+  function renderHome() {
+    var host = document.getElementById('tab-home');
+    if (!host) return;
+    var old = document.getElementById('rsHomeNews');
+    if (old && old.parentNode) old.parentNode.removeChild(old);
+    if (!FEED || !FEED.share) return;
+    var first = host.querySelector('.home-section');
+    if (!first) return;                       // Home not built yet - will be added after buildHomeTab runs
+    var card = document.createElement('div');
+    card.className = 'home-section';
+    card.id = 'rsHomeNews';
+    card.innerHTML =
+      '<div class="home-section-label">Market News<span class="home-section-sub">\u2014 daily digest, AI-generated, not investment advice</span></div>' +
+      '<div class="rs-card">' + staleNote() +
+      '<div id="rsNewsText" class="rs-news rs-clamp">' + fmtShare(FEED.share) + '</div>' +
+      '<div class="rs-actions">' +
+      '<button type="button" class="rs-btn" data-rs="toggle-news">Show full briefing</button>' +
+      '<button type="button" class="rs-btn" data-rs="copy-news">Copy for WhatsApp</button>' +
+      '</div></div>';
+    first.parentNode.insertBefore(card, first.nextSibling);
+  }
+
+  /* ---------- SECTOR tab: sector news summary ---------- */
+  function researchForSector(groupName) {
+    return (FEED.research || []).filter(function (r) { return String(r.sector || '').toUpperCase() === String(groupName).toUpperCase(); });
+  }
+
+  function tickerLinks(r, ix) {
+    if (!ix) return '';
+    var mt = matchItem(r, ix);
+    return mt.tickers.slice(0, 4).map(function (t) {
+      return '<a class="rs-tk" data-t="' + esc(t) + '">' + esc(t) + '</a>';
+    }).join(', ');
+  }
+
+  function researchList(items, ix) {
+    return items.map(function (r) {
+      var tl = tickerLinks(r, ix);
+      return '<div class="rs-co"><div><span class="rs-date">' + esc(fmtDate(r.date)) + '</span> ' +
+        esc(r.headline) + (tl ? ' \u00b7 ' + tl : '') + '</div></div>';
+    }).join('');
+  }
+
+  function renderSector() {
+    var host = document.getElementById('tab-sector');
+    if (!host) return;
+    var box = document.getElementById('rsSectorNews');
+    if (!box) {
+      box = document.createElement('div');
+      box.id = 'rsSectorNews';
+      host.insertBefore(box, host.firstChild);
+    }
+    if (!FEED || !(FEED.sectors || []).length) { box.innerHTML = ''; return; }
+    var ix = getIndex();
+    var updated = (FEED.sectors[0] && FEED.sectors[0].updated) || '';
+    var html = '<div class="rs-card"><div class="rs-title"><span>Sector News Summary</span>' +
+      '<span class="rs-sub">' + (updated ? 'Updated ' + esc(updated) + ' \u00b7 ' : '') + 'tap a sector to expand</span></div>' + staleNote();
+
+    FEED.sectors.forEach(function (g) {
+      var covers = ix ? ix.sectors.filter(function (s) { return groupMatches(g.sector, s); }).sort() : [];
+      var res = researchForSector(g.sector);
+      var hasNews = !!(g.summary || '').replace(/\s+/g, '');
+      html += '<details class="rs-group"><summary><span class="rs-gname">' + esc(titleCase(g.sector)) + '</span>' +
+        (g.outlook ? chip(g.outlook) : '') +
+        (g.topics ? '<span class="rs-sub">' + esc(g.topics) + ' stories</span>' : '') + '</summary><div class="rs-gbody">' +
+        (hasNews ? '<div>' + esc(g.summary).replace(/\n/g, '<br>') + '</div>' : '<div class="rs-quiet">No summary available for this period.</div>');
+      if ((g.companies || []).length) {
+        html += '<div class="rs-h">Key companies affected</div>';
+        g.companies.forEach(function (c) {
+          var tk = ix && c.name ? resolve(c.name, ix) : [];
+          var nm = tk.length === 1
+            ? '<a class="rs-tk" data-t="' + esc(tk[0]) + '">' + esc(c.name) + '</a>'
+            : esc(c.name || '');
+          html += '<div class="rs-co"><div style="flex:1;min-width:0;"><b>' + nm + '</b> ' + chip(c.view) +
+            (c.note ? '<div style="color:var(--text2);margin-top:2px;">' + esc(c.note) + '</div>' : '') + '</div></div>';
+        });
+      }
+      if (res.length) html += '<div class="rs-h">Research &amp; briefings (' + res.length + ')</div>' + researchList(res, ix);
+      if (covers.length) html += '<div class="rs-h">Nexus sectors covered</div><div class="rs-covers">' + esc(covers.join(' \u00b7 ')) + '</div>';
+      html += '</div></details>';
+    });
+
+    (FEED.quietSectors || []).forEach(function (q) {
+      var res = researchForSector(q);
+      html += '<details class="rs-group"><summary><span class="rs-gname">' + esc(titleCase(q)) + '</span>' +
+        '<span class="rs-sub">no news in the last 7 days</span></summary><div class="rs-gbody">' +
+        (res.length ? '<div class="rs-h" style="margin-top:0;">Research &amp; briefings (' + res.length + ')</div>' + researchList(res, ix)
+          : '<div class="rs-quiet">No news or research for this sector right now.</div>') +
+        '</div></details>';
+    });
+    box.innerHTML = html + '</div>';
+  }
+
+  /* ---------- COMPANY tab: corporate briefings ---------- */
+  function renderCompany(ticker) {
+    var anchor = document.getElementById('chartsAndKpi');
+    if (!anchor || !anchor.parentNode) return;
+    var box = document.getElementById('rsCompanyBriefings');
+    if (!box) {
+      box = document.createElement('div');
+      box.id = 'rsCompanyBriefings';
+      anchor.parentNode.insertBefore(box, anchor);
+    }
+    box.innerHTML = '';
+    var map = byTicker();
+    var items = map && ticker ? map[String(ticker).toUpperCase()] : null;
+    if (!items || !items.length) return;
+
+    function itemHtml(it) {
+      var r = it.r;
+      var note = it.view && it.view.note ? it.view.note : '';
+      var more = (r.summary || r.figures)
+        ? '<details class="rs-more"><summary>Full summary &amp; key figures</summary>' +
+          (r.summary ? '<p>' + esc(r.summary).replace(/\n/g, '<br>') + '</p>' : '') +
+          (r.figures ? '<p><strong>Key figures:</strong> ' + esc(r.figures).replace(/\n/g, '<br>') + '</p>' : '') +
+          '</details>' : '';
+      return '<div class="rs-item"><div class="rs-top"><span class="rs-date">' + esc(fmtDate(r.date)) + '</span>' +
+        (r.type ? '<span class="rs-chip rs-type">' + esc(r.type) + '</span>' : '') +
+        (it.view ? chip(it.view.view) : '') + '</div>' +
+        '<div class="rs-headline">' + esc(r.headline) + '</div>' +
+        (note ? '<div class="rs-note">' + esc(note) + '</div>' : '') + more + '</div>';
+    }
+
+    var html = '<div class="rs-card"><div class="rs-title"><span>Corporate Briefings &amp; Research</span>' +
+      '<span class="rs-sub">' + items.length + (items.length === 1 ? ' item' : ' items') + '</span></div>' + staleNote();
+    html += items.slice(0, 3).map(itemHtml).join('');
+    if (items.length > 3) {
+      html += '<details class="rs-more"><summary>Earlier (' + (items.length - 3) + ')</summary>' +
+        items.slice(3).map(itemHtml).join('') + '</details>';
+    }
+    box.innerHTML = html + '</div>';
+  }
+
+  /* ---------- events (delegated) ---------- */
+  document.addEventListener('click', function (e) {
+    var a = e.target.closest ? e.target.closest('.rs-tk') : null;
+    if (a) {
+      e.preventDefault();
+      var t = a.getAttribute('data-t');
+      if (t && typeof window.openCompanyFromHome === 'function') window.openCompanyFromHome(t);
+      return;
+    }
+    var b = e.target.closest ? e.target.closest('[data-rs]') : null;
+    if (!b) return;
+    var act = b.getAttribute('data-rs');
+    if (act === 'toggle-news') {
+      var el = document.getElementById('rsNewsText');
+      if (!el) return;
+      var open = el.classList.toggle('rs-clamp');
+      b.textContent = open ? 'Show full briefing' : 'Show less';
+    } else if (act === 'copy-news' && FEED && FEED.share) {
+      var done = function () { b.textContent = 'Copied \u2713'; setTimeout(function () { b.textContent = 'Copy for WhatsApp'; }, 1800); };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(FEED.share).then(done, function () { b.textContent = 'Copy failed'; });
+      } else {
+        var ta = document.createElement('textarea');
+        ta.value = FEED.share; document.body.appendChild(ta); ta.select();
+        try { document.execCommand('copy'); done(); } catch (err) { b.textContent = 'Copy failed'; }
+        document.body.removeChild(ta);
+      }
+    }
+  });
+
+  /* ---------- public hooks (called from buildHomeTab / loadTicker / switchTab / startup in app.js) ---------- */
+  function refresh() {
+    renderHome();
+    renderSector();
+    var t = (typeof currentTicker !== 'undefined') ? currentTicker : null;
+    if (t) renderCompany(t);
+  }
+  window.RS = { renderHome: renderHome, renderSector: renderSector, renderCompany: renderCompany, refresh: refresh };
+
+  /* ---------- load the feed (skipped when opened as a local file, e.g. admin.html) ---------- */
+  if (location.protocol !== 'file:') {
+    fetch('./research-feed.json?t=' + Date.now())
+      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function (d) { FEED = d; BY_TICKER = null; refresh(); })
+      .catch(function (err) { console.warn('[research] feed not loaded:', err.message || err); });
+  }
 })();
