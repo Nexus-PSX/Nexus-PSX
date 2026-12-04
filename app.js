@@ -8433,7 +8433,6 @@ if (document.readyState === 'loading') {
   var FEED = null;
   var INDEX = null, INDEX_SIZE = -1;
   var BY_TICKER = null;
-  var IMP = null, IMP_DIR = 'all', IMP_THEME = '', IMP_SHOW = 8;
 
   /* ---------- small helpers ---------- */
   function esc(s) {
@@ -8478,7 +8477,6 @@ if (document.readyState === 'loading') {
     INDEX = { tick: tick, names: names, sectors: Object.keys(sectors) };
     INDEX_SIZE = SOURCE_DATA.length;
     BY_TICKER = null;
-    IMP = null;
     return INDEX;
   }
 
@@ -8523,6 +8521,51 @@ if (document.readyState === 'loading') {
     return { tickers: Object.keys(set), views: views };
   }
 
+  /* ---------- near-duplicate guard: the same story told twice is shown once ---------- */
+  var STOP = {the:1,and:1,of:1,to:1,in:1,for:1,on:1,with:1,is:1,are:1,by:1,as:1,at:1,from:1,that:1,this:1,its:1,be:1,has:1,have:1,will:1,was:1,were:1,an:1,or:1,it:1};
+  function wordSet(s) {
+    var set = {}, n = 0;
+    String(s || '').toLowerCase().replace(/[^a-z0-9% ]+/g, ' ').split(/\s+/).forEach(function (w) {
+      if (w.length > 2 && !STOP[w] && !set[w]) { set[w] = 1; n++; }
+    });
+    return { set: set, n: n };
+  }
+  function jaccard(a, b) {
+    if (!a.n || !b.n) return 0;
+    var inter = 0, w;
+    for (w in a.set) if (b.set[w]) inter++;
+    return inter / (a.n + b.n - inter);
+  }
+  function dayDiff(a, b) {
+    var x = Date.parse(a), y = Date.parse(b);
+    return (isNaN(x) || isNaN(y)) ? 0 : Math.abs(x - y) / 86400000;
+  }
+  function sharesCompany(a, b) {
+    var ca = a.companies || [], cb = b.companies || [], seen = {}, i;
+    if (!ca.length || !cb.length) return true;
+    for (i = 0; i < ca.length; i++) seen[normName(ca[i]) || String(ca[i]).toUpperCase()] = 1;
+    for (i = 0; i < cb.length; i++) if (seen[normName(cb[i]) || String(cb[i]).toUpperCase()]) return true;
+    return false;
+  }
+  // Duplicate = same headline on the same day (about the same companies), or two write-ups within a week
+  // whose summaries share at least half of their words. Different documents score ~0.2 or less, so they stay.
+  function isNearDup(a, b) {
+    var ha = normName(a.headline);
+    if (a.date === b.date && ha && ha === normName(b.headline) && sharesCompany(a, b)) return true;
+    if (dayDiff(a.date, b.date) > 7) return false;
+    var sa = wordSet(a.summary), sb = wordSet(b.summary);
+    return sa.n >= 12 && sb.n >= 12 && jaccard(sa, sb) >= 0.5;
+  }
+  function dedupeItems(list, get) {
+    var out = [];
+    list.forEach(function (x) {
+      var r = get(x), dup = false, i;
+      for (i = 0; i < out.length; i++) if (isNearDup(get(out[i]), r)) { dup = true; break; }
+      if (!dup) out.push(x);
+    });
+    return out;
+  }
+
   function byTicker() {
     var ix = getIndex();
     if (!ix || !FEED) return null;
@@ -8532,6 +8575,7 @@ if (document.readyState === 'loading') {
       var mt = matchItem(r, ix);
       mt.tickers.forEach(function (t) { (map[t] = map[t] || []).push({ r: r, view: mt.views[t] || null }); });
     });
+    Object.keys(map).forEach(function (t) { map[t] = dedupeItems(map[t], function (x) { return x.r; }); });
     BY_TICKER = map;
     return map;
   }
@@ -8554,117 +8598,6 @@ if (document.readyState === 'loading') {
       : '';
   }
 
-  /* ---------- company impact news: tailwinds / headwinds that may move profits ---------- */
-  function dirChip(d) {
-    if (d === 'tailwind') return '<span class="rs-chip rs-pos">Tailwind</span>';
-    if (d === 'headwind') return '<span class="rs-chip rs-neg">Headwind</span>';
-    if (d === 'watch') return '<span class="rs-chip rs-neu">Neutral</span>';
-    return '<span class="rs-chip rs-neu">Mixed</span>';
-  }
-  function themeChips(arr) {
-    return (arr || []).map(function (t) { return '<span class="rs-chip rs-theme">' + esc(t) + '</span>'; }).join('');
-  }
-  function tkLink(t) { return '<a class="rs-tk" data-t="' + esc(t) + '">' + esc(t) + '</a>'; }
-
-  // Only stories about companies Nexus covers, where at least one of them has a clear positive or negative effect.
-  function getImpacts() {
-    var ix = getIndex();
-    if (!ix || !FEED) return null;
-    if (IMP) return IMP;
-    IMP = [];
-    (FEED.impacts || []).forEach(function (it) {
-      var tickers = [], pos = 0, neg = 0;
-      var ents = (it.entries || []).map(function (e) {
-        var tk = resolve(e.name, ix);
-        tk.forEach(function (t) { if (tickers.indexOf(t) < 0) tickers.push(t); });
-        if (tk.length) { if (e.view === 'Positive') pos++; else if (e.view === 'Negative') neg++; }
-        return { name: e.name, view: e.view, note: e.note, tk: tk };
-      });
-      if (!tickers.length || (!pos && !neg)) return;
-      IMP.push({ it: it, ents: ents, tickers: tickers, dir: pos && !neg ? 'tailwind' : (neg && !pos ? 'headwind' : 'mixed') });
-    });
-    return IMP;
-  }
-
-  function impactItemHtml(x, only) {
-    var it = x.it, dir = x.dir;
-    if (only) {                                     // company page: judge by this company's own line
-      var p = 0, n = 0;
-      x.ents.forEach(function (e) { if (e.tk.indexOf(only) >= 0) { if (e.view === 'Positive') p++; else if (e.view === 'Negative') n++; } });
-      dir = (p || n) ? (p && !n ? 'tailwind' : (n && !p ? 'headwind' : 'mixed')) : 'watch';
-    }
-    var notes = x.ents.filter(function (e) { return e.tk.length && (!only || e.tk.indexOf(only) >= 0); }).map(function (e) {
-      return '<div class="rs-note"><b>' + esc(e.tk[0]) + '</b> ' + chip(e.view) + ' ' + esc(e.note) + '</div>';
-    }).join('');
-    var url = /^https?:\/\//i.test(it.url || '') ? it.url : '';
-    var more = (it.summary || url)
-      ? '<details class="rs-more"><summary>Details &amp; source</summary>' +
-        (it.summary ? '<p>' + esc(it.summary) + '</p>' : '') +
-        (url ? '<p><a class="rs-src" href="' + esc(url) + '" target="_blank" rel="noopener noreferrer">' + esc(it.src || 'Source') + ' \u2197</a></p>' : '') +
-        '</details>' : '';
-    return '<div class="rs-item"><div class="rs-top"><span class="rs-date">' + esc(fmtDate(it.date)) + '</span>' + dirChip(dir) + themeChips(it.themes) + '</div>' +
-      '<div class="rs-headline">' + esc(it.headline) + '</div>' +
-      (only ? '' : '<div class="rs-tks">' + x.tickers.slice(0, 4).map(tkLink).join(' ') + '</div>') + notes + more + '</div>';
-  }
-
-  function impactLineHtml(x) {
-    var it = x.it;
-    return '<div class="rs-co"><div style="flex:1;min-width:0;">' + dirChip(x.dir) + themeChips(it.themes) + ' ' +
-      x.tickers.slice(0, 3).map(tkLink).join(', ') + ' <span class="rs-date">' + esc(fmtDate(it.date)) + '</span>' +
-      '<div>' + esc(it.headline) + '</div></div></div>';
-  }
-
-  function impactsForGroup(g, ix) {
-    var all = getImpacts();
-    if (!all || !ix) return [];
-    return all.filter(function (x) {
-      return x.tickers.some(function (t) { var sec = ix.tick[t] && ix.tick[t].Sector; return sec && groupMatches(g.sector, sec); });
-    });
-  }
-  function impactBadges(gi) {
-    var t = 0, h = 0;
-    gi.forEach(function (x) { if (x.dir === 'tailwind') t++; else if (x.dir === 'headwind') h++; });
-    return (t ? '<span class="rs-chip rs-pos">\u25B2 ' + t + '</span>' : '') + (h ? '<span class="rs-chip rs-neg">\u25BC ' + h + '</span>' : '');
-  }
-  function profitDrivers(gi) {
-    var html = '<div class="rs-h">Profit drivers \u2014 tailwinds &amp; headwinds (last ' + esc(FEED.impactDays || 7) + ' days)</div>';
-    html += gi.slice(0, 5).map(impactLineHtml).join('');
-    if (gi.length > 5) html += '<details class="rs-more"><summary>More (' + (gi.length - 5) + ')</summary>' + gi.slice(5).map(impactLineHtml).join('') + '</details>';
-    return html;
-  }
-
-  function impactHomeInner() {
-    var all = getImpacts();
-    if (!all || !all.length) return '';
-    var nT = 0, nH = 0, themes = {};
-    all.forEach(function (x) {
-      if (x.dir === 'tailwind') nT++; else if (x.dir === 'headwind') nH++;
-      (x.it.themes || []).forEach(function (t) { themes[t] = (themes[t] || 0) + 1; });
-    });
-    var list = all.filter(function (x) {
-      return (IMP_DIR === 'all' || x.dir === IMP_DIR) && (!IMP_THEME || (x.it.themes || []).indexOf(IMP_THEME) >= 0);
-    });
-    function fb(act, v, label, on) {
-      return '<button type="button" class="rs-fbtn' + (on ? ' rs-on' : '') + '" data-rs="' + act + '" data-v="' + esc(v) + '">' + esc(label) + '</button>';
-    }
-    var html = '<div class="home-section-label">Company Impact Watch<span class="home-section-sub">\u2014 tailwinds &amp; headwinds that may move profits (last ' + esc(FEED.impactDays || 7) + ' days)</span></div>' +
-      '<div class="rs-card">' + staleNote() +
-      '<div class="rs-filters">' + fb('imp-dir', 'all', 'All (' + all.length + ')', IMP_DIR === 'all') +
-      fb('imp-dir', 'tailwind', 'Tailwinds (' + nT + ')', IMP_DIR === 'tailwind') +
-      fb('imp-dir', 'headwind', 'Headwinds (' + nH + ')', IMP_DIR === 'headwind') + '</div>';
-    var tn = Object.keys(themes).sort(function (a, b) { return themes[b] - themes[a]; });
-    if (tn.length) {
-      html += '<div class="rs-filters">' + fb('imp-theme', '', 'All themes', !IMP_THEME) +
-        tn.map(function (t) { return fb('imp-theme', t, t + ' (' + themes[t] + ')', IMP_THEME === t); }).join('') + '</div>';
-    }
-    if (!list.length) html += '<div class="rs-quiet">Nothing matches this filter.</div>';
-    else {
-      html += list.slice(0, IMP_SHOW).map(function (x) { return impactItemHtml(x, ''); }).join('');
-      if (list.length > IMP_SHOW) html += '<div class="rs-actions"><button type="button" class="rs-btn" data-rs="imp-more">Show more (' + (list.length - IMP_SHOW) + ')</button></div>';
-    }
-    return html + '</div>';
-  }
-
   /* ---------- HOME: market news (WhatsApp-style text) ---------- */
   function fmtShare(text) {
     var h = esc(text);
@@ -8676,41 +8609,28 @@ if (document.readyState === 'loading') {
   function renderHome() {
     var host = document.getElementById('tab-home');
     if (!host) return;
-    ['rsHomeImpact', 'rsHomeNews'].forEach(function (id) {
-      var o = document.getElementById(id);
-      if (o && o.parentNode) o.parentNode.removeChild(o);
-    });
-    if (!FEED) return;
+    var old = document.getElementById('rsHomeNews');
+    if (old && old.parentNode) old.parentNode.removeChild(old);
+    if (!FEED || !FEED.share) return;
     var first = host.querySelector('.home-section');
     if (!first) return;                       // Home not built yet - will be added after buildHomeTab runs
-    var anchor = first, inner = impactHomeInner();
-    if (inner) {
-      var ic = document.createElement('div');
-      ic.className = 'home-section';
-      ic.id = 'rsHomeImpact';
-      ic.innerHTML = inner;
-      anchor.parentNode.insertBefore(ic, anchor.nextSibling);
-      anchor = ic;
-    }
-    if (FEED.share) {
-      var card = document.createElement('div');
-      card.className = 'home-section';
-      card.id = 'rsHomeNews';
-      card.innerHTML =
-        '<div class="home-section-label">Market News<span class="home-section-sub">\u2014 daily digest, AI-generated, not investment advice</span></div>' +
-        '<div class="rs-card">' + staleNote() +
-        '<div id="rsNewsText" class="rs-news rs-clamp">' + fmtShare(FEED.share) + '</div>' +
-        '<div class="rs-actions">' +
-        '<button type="button" class="rs-btn" data-rs="toggle-news">Show full briefing</button>' +
-        '<button type="button" class="rs-btn" data-rs="copy-news">Copy for WhatsApp</button>' +
-        '</div></div>';
-      anchor.parentNode.insertBefore(card, anchor.nextSibling);
-    }
+    var card = document.createElement('div');
+    card.className = 'home-section';
+    card.id = 'rsHomeNews';
+    card.innerHTML =
+      '<div class="home-section-label">Market News<span class="home-section-sub">\u2014 daily digest, AI-generated, not investment advice</span></div>' +
+      '<div class="rs-card">' + staleNote() +
+      '<div id="rsNewsText" class="rs-news rs-clamp">' + fmtShare(FEED.share) + '</div>' +
+      '<div class="rs-actions">' +
+      '<button type="button" class="rs-btn" data-rs="toggle-news">Show full briefing</button>' +
+      '<button type="button" class="rs-btn" data-rs="copy-news">Copy for WhatsApp</button>' +
+      '</div></div>';
+    first.parentNode.insertBefore(card, first.nextSibling);
   }
 
   /* ---------- SECTOR tab: sector news summary ---------- */
   function researchForSector(groupName) {
-    return (FEED.research || []).filter(function (r) { return String(r.sector || '').toUpperCase() === String(groupName).toUpperCase(); });
+    return dedupeItems((FEED.research || []).filter(function (r) { return String(r.sector || '').toUpperCase() === String(groupName).toUpperCase(); }), function (r) { return r; });
   }
 
   function tickerLinks(r, ix) {
@@ -8748,10 +8668,9 @@ if (document.readyState === 'loading') {
       var covers = ix ? ix.sectors.filter(function (s) { return groupMatches(g.sector, s); }).sort() : [];
       var res = researchForSector(g.sector);
       var hasNews = !!(g.summary || '').replace(/\s+/g, '');
-      var gi = impactsForGroup(g, ix);
       html += '<details class="rs-group"><summary><span class="rs-gname">' + esc(titleCase(g.sector)) + '</span>' +
         (g.outlook ? chip(g.outlook) : '') +
-        (g.topics ? '<span class="rs-sub">' + esc(g.topics) + ' stories</span>' : '') + impactBadges(gi) + '</summary><div class="rs-gbody">' +
+        (g.topics ? '<span class="rs-sub">' + esc(g.topics) + ' stories</span>' : '') + '</summary><div class="rs-gbody">' +
         (hasNews ? '<div>' + esc(g.summary).replace(/\n/g, '<br>') + '</div>' : '<div class="rs-quiet">No summary available for this period.</div>');
       if ((g.companies || []).length) {
         html += '<div class="rs-h">Key companies affected</div>';
@@ -8764,7 +8683,6 @@ if (document.readyState === 'loading') {
             (c.note ? '<div style="color:var(--text2);margin-top:2px;">' + esc(c.note) + '</div>' : '') + '</div></div>';
         });
       }
-      if (gi.length) html += profitDrivers(gi);
       if (res.length) html += '<div class="rs-h">Research &amp; briefings (' + res.length + ')</div>' + researchList(res, ix);
       if (covers.length) html += '<div class="rs-h">Nexus sectors covered</div><div class="rs-covers">' + esc(covers.join(' \u00b7 ')) + '</div>';
       html += '</div></details>';
@@ -8772,9 +8690,8 @@ if (document.readyState === 'loading') {
 
     (FEED.quietSectors || []).forEach(function (q) {
       var res = researchForSector(q);
-      var gi = impactsForGroup({ sector: q }, ix);
       html += '<details class="rs-group"><summary><span class="rs-gname">' + esc(titleCase(q)) + '</span>' +
-        '<span class="rs-sub">no sector summary this period</span>' + impactBadges(gi) + '</summary><div class="rs-gbody">' + (gi.length ? profitDrivers(gi) : '') +
+        '<span class="rs-sub">no news in the last 7 days</span></summary><div class="rs-gbody">' +
         (res.length ? '<div class="rs-h" style="margin-top:0;">Research &amp; briefings (' + res.length + ')</div>' + researchList(res, ix)
           : '<div class="rs-quiet">No news or research for this sector right now.</div>') +
         '</div></details>';
@@ -8794,10 +8711,8 @@ if (document.readyState === 'loading') {
     }
     box.innerHTML = '';
     var map = byTicker();
-    var tkr = ticker ? String(ticker).toUpperCase() : '';
-    var items = map && tkr ? (map[tkr] || []) : [];
-    var imps = (getImpacts() || []).filter(function (x) { return x.tickers.indexOf(tkr) >= 0; });
-    if (!items.length && !imps.length) return;
+    var items = map && ticker ? map[String(ticker).toUpperCase()] : null;
+    if (!items || !items.length) return;
 
     function itemHtml(it) {
       var r = it.r;
@@ -8814,28 +8729,14 @@ if (document.readyState === 'loading') {
         (note ? '<div class="rs-note">' + esc(note) + '</div>' : '') + more + '</div>';
     }
 
-    var html = '';
-    if (items.length) {
-      html += '<div class="rs-card"><div class="rs-title"><span>Corporate Briefings &amp; Research</span>' +
-        '<span class="rs-sub">' + items.length + (items.length === 1 ? ' item' : ' items') + '</span></div>' + staleNote();
-      html += items.slice(0, 3).map(itemHtml).join('');
-      if (items.length > 3) {
-        html += '<details class="rs-more"><summary>Earlier (' + (items.length - 3) + ')</summary>' +
-          items.slice(3).map(itemHtml).join('') + '</details>';
-      }
-      html += '</div>';
+    var html = '<div class="rs-card"><div class="rs-title"><span>Corporate Briefings &amp; Research</span>' +
+      '<span class="rs-sub">' + items.length + (items.length === 1 ? ' item' : ' items') + '</span></div>' + staleNote();
+    html += items.slice(0, 3).map(itemHtml).join('');
+    if (items.length > 3) {
+      html += '<details class="rs-more"><summary>Earlier (' + (items.length - 3) + ')</summary>' +
+        items.slice(3).map(itemHtml).join('') + '</details>';
     }
-    if (imps.length) {
-      html += '<div class="rs-card"><div class="rs-title"><span>Tailwinds &amp; Headwinds</span>' +
-        '<span class="rs-sub">news that may affect profits \u00b7 last ' + esc(FEED.impactDays || 7) + ' days</span></div>' +
-        imps.slice(0, 4).map(function (x) { return impactItemHtml(x, tkr); }).join('');
-      if (imps.length > 4) {
-        html += '<details class="rs-more"><summary>More (' + (imps.length - 4) + ')</summary>' +
-          imps.slice(4).map(function (x) { return impactItemHtml(x, tkr); }).join('') + '</details>';
-      }
-      html += '</div>';
-    }
-    box.innerHTML = html;
+    box.innerHTML = html + '</div>';
   }
 
   /* ---------- events (delegated) ---------- */
@@ -8850,14 +8751,6 @@ if (document.readyState === 'loading') {
     var b = e.target.closest ? e.target.closest('[data-rs]') : null;
     if (!b) return;
     var act = b.getAttribute('data-rs');
-    if (act === 'imp-dir' || act === 'imp-theme' || act === 'imp-more') {
-      if (act === 'imp-dir') { IMP_DIR = b.getAttribute('data-v') || 'all'; IMP_SHOW = 8; }
-      else if (act === 'imp-theme') { IMP_THEME = b.getAttribute('data-v') || ''; IMP_SHOW = 8; }
-      else IMP_SHOW += 10;
-      var hc = document.getElementById('rsHomeImpact');
-      if (hc) hc.innerHTML = impactHomeInner();
-      return;
-    }
     if (act === 'toggle-news') {
       var el = document.getElementById('rsNewsText');
       if (!el) return;
@@ -8889,7 +8782,7 @@ if (document.readyState === 'loading') {
   if (location.protocol !== 'file:') {
     fetch('./research-feed.json?t=' + Date.now())
       .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
-      .then(function (d) { FEED = d; BY_TICKER = null; IMP = null; refresh(); })
+      .then(function (d) { FEED = d; BY_TICKER = null; refresh(); })
       .catch(function (err) { console.warn('[research] feed not loaded:', err.message || err); });
   }
 })();
