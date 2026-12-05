@@ -8433,6 +8433,7 @@ if (document.readyState === 'loading') {
   var FEED = null;
   var INDEX = null, INDEX_SIZE = -1;
   var BY_TICKER = null;
+  var NEWS = null;
 
   /* ---------- small helpers ---------- */
   function esc(s) {
@@ -8477,6 +8478,7 @@ if (document.readyState === 'loading') {
     INDEX = { tick: tick, names: names, sectors: Object.keys(sectors) };
     INDEX_SIZE = SOURCE_DATA.length;
     BY_TICKER = null;
+    NEWS = null;
     return INDEX;
   }
 
@@ -8564,6 +8566,43 @@ if (document.readyState === 'loading') {
       if (!dup) out.push(x);
     });
     return out;
+  }
+
+  /* ---------- company news from the Database tab (already filtered to profit-relevant stories) ---------- */
+  function themeChips(arr) {
+    return (arr || []).map(function (t) { return '<span class="rs-chip rs-theme">' + esc(t) + '</span>'; }).join('');
+  }
+  function newsByTicker() {
+    var ix = getIndex();
+    if (!ix || !FEED) return null;
+    if (NEWS) return NEWS;
+    var map = {};
+    (FEED.news || []).forEach(function (n) {
+      var seen = {};
+      (n.entries || []).forEach(function (e) {
+        if (e.view !== 'Positive' && e.view !== 'Negative') return;   // only this company's own clear up / down effect
+        resolve(e.name, ix).forEach(function (t) {
+          if (seen[t]) return;
+          seen[t] = 1;
+          (map[t] = map[t] || []).push({ r: n, view: e.view, note: e.note });
+        });
+      });
+    });
+    Object.keys(map).forEach(function (t) { map[t] = dedupeItems(map[t], function (x) { return x.r; }); });
+    NEWS = map;
+    return map;
+  }
+  function newsItemHtml(x) {
+    var n = x.r, url = /^https?:\/\//i.test(n.url || '') ? n.url : '';
+    var more = (n.summary || url)
+      ? '<details class="rs-more"><summary>Details &amp; source</summary>' +
+        (n.summary ? '<p>' + esc(n.summary) + '</p>' : '') +
+        (url ? '<p><a class="rs-src" href="' + esc(url) + '" target="_blank" rel="noopener noreferrer">' + esc(n.src || 'Source') + ' \u2197</a></p>' : '') +
+        '</details>' : '';
+    return '<div class="rs-item"><div class="rs-top"><span class="rs-date">' + esc(fmtDate(n.date)) + '</span>' +
+      chip(x.view) + themeChips(n.themes) + '</div>' +
+      '<div class="rs-headline">' + esc(n.headline) + '</div>' +
+      (x.note ? '<div class="rs-note">' + esc(x.note) + '</div>' : '') + more + '</div>';
   }
 
   function byTicker() {
@@ -8669,8 +8708,7 @@ if (document.readyState === 'loading') {
       var res = researchForSector(g.sector);
       var hasNews = !!(g.summary || '').replace(/\s+/g, '');
       html += '<details class="rs-group"><summary><span class="rs-gname">' + esc(titleCase(g.sector)) + '</span>' +
-        (g.outlook ? chip(g.outlook) : '') +
-        (g.topics ? '<span class="rs-sub">' + esc(g.topics) + ' stories</span>' : '') + '</summary><div class="rs-gbody">' +
+        (g.outlook ? chip(g.outlook) : '') + '</summary><div class="rs-gbody">' +
         (hasNews ? '<div>' + esc(g.summary).replace(/\n/g, '<br>') + '</div>' : '<div class="rs-quiet">No summary available for this period.</div>');
       if ((g.companies || []).length) {
         html += '<div class="rs-h">Key companies affected</div>';
@@ -8711,8 +8749,11 @@ if (document.readyState === 'loading') {
     }
     box.innerHTML = '';
     var map = byTicker();
-    var items = map && ticker ? map[String(ticker).toUpperCase()] : null;
-    if (!items || !items.length) return;
+    var tkr = ticker ? String(ticker).toUpperCase() : '';
+    var items = (map && tkr && map[tkr]) || [];
+    var nmap = newsByTicker();
+    var news = (nmap && tkr && nmap[tkr]) || [];
+    if (!items.length && !news.length) return;
 
     function itemHtml(it) {
       var r = it.r;
@@ -8729,14 +8770,28 @@ if (document.readyState === 'loading') {
         (note ? '<div class="rs-note">' + esc(note) + '</div>' : '') + more + '</div>';
     }
 
-    var html = '<div class="rs-card"><div class="rs-title"><span>Corporate Briefings &amp; Research</span>' +
-      '<span class="rs-sub">' + items.length + (items.length === 1 ? ' item' : ' items') + '</span></div>' + staleNote();
-    html += items.slice(0, 3).map(itemHtml).join('');
-    if (items.length > 3) {
-      html += '<details class="rs-more"><summary>Earlier (' + (items.length - 3) + ')</summary>' +
-        items.slice(3).map(itemHtml).join('') + '</details>';
+    var html = '';
+    if (items.length) {
+      html += '<div class="rs-card"><div class="rs-title"><span>Corporate Briefings &amp; Research</span>' +
+        '<span class="rs-sub">' + items.length + (items.length === 1 ? ' item' : ' items') + '</span></div>' + staleNote();
+      html += items.slice(0, 3).map(itemHtml).join('');
+      if (items.length > 3) {
+        html += '<details class="rs-more"><summary>Earlier (' + (items.length - 3) + ')</summary>' +
+          items.slice(3).map(itemHtml).join('') + '</details>';
+      }
+      html += '</div>';
     }
-    box.innerHTML = html + '</div>';
+    if (news.length) {
+      html += '<div class="rs-card"><div class="rs-title"><span>Company News</span>' +
+        '<span class="rs-sub">can affect profits \u00b7 last ' + esc(FEED.newsDays || 30) + ' days \u00b7 ' + news.length + (news.length === 1 ? ' story' : ' stories') + '</span></div>';
+      html += news.slice(0, 5).map(newsItemHtml).join('');
+      if (news.length > 5) {
+        html += '<details class="rs-more"><summary>Earlier (' + (news.length - 5) + ')</summary>' +
+          news.slice(5).map(newsItemHtml).join('') + '</details>';
+      }
+      html += '</div>';
+    }
+    box.innerHTML = html;
   }
 
   /* ---------- events (delegated) ---------- */
@@ -8782,7 +8837,7 @@ if (document.readyState === 'loading') {
   if (location.protocol !== 'file:') {
     fetch('./research-feed.json?t=' + Date.now())
       .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
-      .then(function (d) { FEED = d; BY_TICKER = null; refresh(); })
+      .then(function (d) { FEED = d; BY_TICKER = null; NEWS = null; refresh(); })
       .catch(function (err) { console.warn('[research] feed not loaded:', err.message || err); });
   }
 })();

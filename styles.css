@@ -3048,3 +3048,7 @@ html:not([data-theme="bloomberg"]):not([data-theme="tradingview"]) .data-table t
 .rs-more>summary{cursor:pointer;font-size:12px;color:var(--accent);margin-top:6px;}
 .rs-more p{font-size:12px;line-height:1.55;margin:6px 0 0;color:var(--text);}
 .rs-quiet{font-size:12px;color:var(--text2);padding:6px 2px;}
+
+/* ----- company news chips / source link ----- */
+.rs-theme{background:var(--surface2);color:var(--text2);border:1px solid var(--border);text-transform:none;letter-spacing:0;font-weight:600;}
+.rs-src{color:var(--accent);font-size:12px;}
