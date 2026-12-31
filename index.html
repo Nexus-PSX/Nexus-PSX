@@ -1,6 +1,11 @@
 <html lang="en" data-theme="light"><head>
 <script>
   try {
+    // Light is the default. Undo the short-lived switch to TradingView for anyone who got it.
+    if (localStorage.getItem('nexus_design_v2')) {
+      if (localStorage.getItem('psx_theme') === 'tradingview') localStorage.setItem('psx_theme', 'light');
+      localStorage.removeItem('nexus_design_v2');
+    }
     var _t = localStorage.getItem('psx_theme');
     var _m = {light:'light',bloomberg:'bloomberg',tradingview:'tradingview',cream:'cream',dark:''};
     if (_t && _m.hasOwnProperty(_t)) document.documentElement.setAttribute('data-theme', _m[_t]);
@@ -77,6 +82,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/chartjs-plugin-datalabels/2.2.0/chartjs-plugin-datalabels.min.js" defer></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js" defer></script>
 <link rel="stylesheet" href="styles.css?v=20261206">
+<link rel="stylesheet" href="terminal.css?v=20261231b">
 </head>
 <body class="authgate-locked">
 <a href="#main-content" class="skip-link" style="position:absolute;top:-100px;left:8px;z-index:999999;padding:8px 16px;background:var(--accent);color:#fff;border-radius:0 0 8px 8px;font-size:13px;font-weight:600;text-decoration:none;transition:top 0.2s;" onfocus="this.style.top='0'" onblur="this.style.top='-100px'">Skip to main content</a>
@@ -1811,6 +1817,7 @@
       </div>
       <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
       <script src="app.js?v=20261206"></script>
+      <script src="terminal.js?v=20261231b" defer></script>
       <div id="colFilterPopover" class="col-filter-popover hidden">
         <div class="col-filter-popover-header">
           <span id="colFilterPopoverTitle">Filter</span>
